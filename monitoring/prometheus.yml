@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s          # collect every 15 seconds
+  evaluation_interval: 15s      # check the alert rules every 15 seconds
+
+rule_files:
+  - alert_rules.yml
+
+scrape_configs:
+  # Every worker copy, found through Docker's DNS (the name "worker" returns
+  # one address per running copy), so scaling needs no config change.
+  - job_name: worker
+    dns_sd_configs:
+      - names: [worker]
+        type: A
+        port: 8000
+        refresh_interval: 10s
+
+  # Queue depth and dead-letter count from RabbitMQ's built-in Prometheus plugin
+  - job_name: rabbitmq
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # The ingestor exits after each run, so it pushes its metrics here instead
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]

@@ -1,0 +1,145 @@
+# Crypto Pulse: the whole system starts with one command
+#   docker compose up -d --build
+# Containers find each other by service name (postgres, rabbitmq, redis, ...).
+
+name: crypto-pulse
+
+services:
+
+  # ---------------------------------------------------------------- collect
+  ingestor:
+    build: ./app
+    command: sh -c "python ingest.py; cron -f"        # one run at start-up, then every 5 minutes
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - staging:/staging                               # raw files, saved exactly as received
+      - ./inbox:/inbox                                 # drop portfolio CSV files here
+      - ./.env:/app/.env:ro                            # cron jobs read their settings from this file
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- queue
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbitmq-data:/var/lib/rabbitmq
+    ports:
+      - "15672:15672"                                  # web UI
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]   # healthy only when it accepts connections
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # ---------------------------------------------------------------- transform
+  worker:
+    build: ./app
+    command: python worker.py
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    deploy:
+      replicas: 4                                      # number of workers: change here or use --scale
+    volumes:
+      - staging:/staging
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- store
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5433:5432"                                    # 5433 on the PC, so it doesn't clash with a local PostgreSQL
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # ---------------------------------------------------------------- stream
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: ./app
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"                                    # REST, WebSocket and /docs
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  price-ui:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./price-ui:/usr/share/nginx/html:ro
+    ports:
+      - "8080:80"                                      # the live price dashboard
+    depends_on:
+      - api
+
+  # ---------------------------------------------------------------- monitor
+  pushgateway:
+    image: prom/pushgateway:v1.10.0
+    restart: unless-stopped
+    ports:
+      - "9091:9091"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"                # dashboards open without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/pipeline-health.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  staging:
+  postgres-data:
+  rabbitmq-data:

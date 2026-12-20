@@ -1,0 +1,25 @@
+groups:
+  - name: crypto-pulse
+    rules:
+      - alert: WorkerDown
+        expr: count(up{job="worker"} == 1) < 4 or absent(up{job="worker"} == 1)
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Fewer than 4 workers are running
+
+      - alert: QueueBacklog
+        expr: sum(rabbitmq_queue_messages_ready{queue="batches.raw"}) > 10
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10 batches are waiting in batches.raw
+
+      - alert: DeadLetterGrowing
+        expr: delta(rabbitmq_queue_messages{queue="batches.dead"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: A batch failed 3 times and moved to batches.dead

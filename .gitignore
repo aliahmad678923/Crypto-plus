@@ -1,0 +1,10 @@
+# Secrets and local settings
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Portfolio files already picked up by the ingestor
+inbox/processed/

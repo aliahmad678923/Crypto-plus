@@ -1,0 +1,2 @@
+# Keep Linux line endings so cron and the containers read the files correctly
+* text=auto eol=lf

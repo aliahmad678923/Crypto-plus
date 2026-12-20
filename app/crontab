@@ -1,0 +1,3 @@
+# Run the ingestor every 5 minutes. Output goes to the container log.
+# min  hour day month weekday  user  command
+*/5    *    *   *     *        root  cd /app && /usr/local/bin/python ingest.py > /proc/1/fd/1 2>&1

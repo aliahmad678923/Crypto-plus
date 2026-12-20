@@ -1,0 +1,9 @@
+apiVersion: 1
+
+# Load every dashboard JSON from this folder when Grafana starts
+providers:
+  - name: crypto-pulse
+    folder: Crypto Pulse
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto Pulse · Live prices in PKR</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --line: #dfe4ea; --text: #17202a; --muted: #6b7785;
+    --green: #1e8e4e; --green-bg: #e3f4ea; --red: #c43c3c; --red-bg: #fbe5e5;
+    --blue: #2f6fd1; --orange: #e8742c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+         font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 22px; }
+  h1 span { color: var(--muted); font-weight: 500; }
+  h2 { margin: 0 0 10px; font-size: 13px; color: var(--muted); font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--green); }
+  .status .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); }
+  .status.off { color: var(--red); }
+  .status.off .dot { background: var(--red); }
+  .panel, .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
+  .card .coin { font-weight: 700; font-size: 15px; }
+  .card .coin small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .card .price { font-size: 26px; font-weight: 700; margin: 8px 0; transition: color .6s; }
+  .card .price.up { color: var(--green); }
+  .card .price.down { color: var(--red); }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 10px; font-weight: 700; font-size: 12px; }
+  .badge.up { background: var(--green-bg); color: var(--green); }
+  .badge.down { background: var(--red-bg); color: var(--red); }
+  .gap { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .row { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .side { display: grid; gap: 14px; align-content: start; }
+  .chart-box { position: relative; height: 290px; }
+  .big { font-size: 24px; font-weight: 700; }
+  .profit { font-weight: 700; margin-left: 8px; }
+  .profit.up { color: var(--green); }
+  .profit.down { color: var(--red); }
+  .holdings { margin-top: 8px; color: var(--muted); font-size: 12px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  li:last-child { border-bottom: none; }
+  li time { color: var(--muted); font-family: Consolas, monospace; margin-right: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: right; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; font-weight: 600; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  footer { margin-top: 14px; color: var(--muted); font-size: 12px; }
+  .empty { color: var(--muted); }
+  .card .price, .gap, .badge { white-space: nowrap; }
+  /* Smaller screens: 2 cards per row, chart and side panels stacked */
+  @media (max-width: 1000px) {
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .row { grid-template-columns: 1fr; }
+    header { flex-direction: column; align-items: flex-start; gap: 6px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Crypto Pulse · <span>Live prices in PKR</span></h1>
+  <div id="status" class="status off"><span class="dot"></span><span id="status-text">Connecting…</span></div>
+</header>
+
+<section id="cards" class="cards"></section>
+
+<section class="row">
+  <div class="panel">
+    <h2>BTC in PKR · last 45 updates</h2>
+    <div class="chart-box"><canvas id="chart"></canvas></div>
+  </div>
+  <div class="side">
+    <div class="panel">
+      <h2>My portfolio (from CSV inbox)</h2>
+      <div id="portfolio" class="empty">No trades yet</div>
+    </div>
+    <div class="panel">
+      <h2>Alerts</h2>
+      <ul id="alerts"><li class="empty">No alerts yet</li></ul>
+    </div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Both sources side by side · top 20 by market cap</h2>
+  <table>
+    <thead><tr><th>Coin</th><th>CoinGecko</th><th>Binance</th><th>Source gap</th><th>24 h</th></tr></thead>
+    <tbody id="table"></tbody>
+  </table>
+</section>
+
+<footer id="footer"></footer>
+
+<script>
+const WS_URL = `ws://${location.hostname}:8000/ws`;       // the api container
+const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", BNB: "BNB", XRP: "XRP", SOL: "Solana", DOGE: "Dogecoin" };
+let pushes = 0;
+let lastPrices = {};
+let chart = null;
+
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function rupees(value) {
+  if (value == null) return "–";
+  const digits = value < 1000 ? 2 : 0;
+  return "Rs " + value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function percent(value, digits = 1) {
+  if (value == null) return "–";
+  return (value > 0 ? "+" : "") + value.toFixed(digits) + "%";
+}
+
+function renderCards(cards) {
+  document.getElementById("cards").innerHTML = cards.map((c) => {
+    const move = lastPrices[c.coin] == null || c.price_pkr == null ? ""
+               : c.price_pkr > lastPrices[c.coin] ? "up" : c.price_pkr < lastPrices[c.coin] ? "down" : "";
+    lastPrices[c.coin] = c.price_pkr;
+    return `<div class="card">
+      <div class="coin">${esc(c.coin)}<small>${esc(NAMES[c.coin] || "")}</small></div>
+      <div class="price ${move}">${rupees(c.price_pkr)}</div>
+      <span class="badge ${c.change_24h_pct < 0 ? "down" : "up"}">${percent(c.change_24h_pct)} 24h</span>
+      <span class="gap">source gap ${percent(c.gap_pct, 2)}</span>
+    </div>`;
+  }).join("");
+}
+
+function renderChart(history) {
+  const points = (rows) => rows.map((r) => ({ x: Date.parse(r.t), y: r.price }));
+  if (!chart) {
+    chart = new Chart(document.getElementById("chart"), {
+      type: "line",
+      data: { datasets: [
+        { label: "CoinGecko", data: [], borderColor: "#2f6fd1", backgroundColor: "#2f6fd1" },
+        { label: "Binance", data: [], borderColor: "#e8742c", backgroundColor: "#e8742c" },
+      ] },
+      options: {
+        animation: false, maintainAspectRatio: false,
+        elements: { point: { radius: 2 }, line: { borderWidth: 2, tension: 0.25 } },
+        scales: {
+          // skip a time label if it is the same minute as the one before it
+          x: { type: "linear", ticks: { maxTicksLimit: 8,
+               callback: (v, i, ticks) => (i > 0 && clock(ticks[i - 1].value) === clock(v)) ? "" : clock(v) } },
+          y: { ticks: { callback: (v) => rupees(v) } },
+        },
+        plugins: { tooltip: { callbacks: {
+          title: (items) => new Date(items[0].parsed.x).toLocaleTimeString(),
+          label: (item) => `${item.dataset.label}: ${rupees(item.parsed.y)}`,
+        } } },
+      },
+    });
+  }
+  chart.data.datasets[0].data = points(history.coingecko);
+  chart.data.datasets[1].data = points(history.binance);
+  chart.update();
+}
+
+function renderPortfolio(p) {
+  if (!p.items.length) return;
+  const sign = p.profit >= 0 ? "up" : "down";
+  document.getElementById("portfolio").classList.remove("empty");
+  document.getElementById("portfolio").innerHTML = `
+    <span class="big">${rupees(p.value)}</span>
+    <span class="profit ${sign}">${p.profit >= 0 ? "+" : "−"}${rupees(Math.abs(p.profit))} (${percent(p.profit_pct)})</span>
+    <div class="holdings">${p.items.map((i) => `${esc(i.coin)} ${i.amount}`).join(" · ")}</div>`;
+}
+
+function renderAlerts(alerts) {
+  if (!alerts.length) return;
+  document.getElementById("alerts").innerHTML = alerts
+    .map((a) => `<li><time>${clock(a.created_at)}</time>${esc(a.message)}</li>`).join("");
+}
+
+function renderTable(rows) {
+  const cls = (v) => (v == null ? "" : v < 0 ? "neg" : "pos");
+  document.getElementById("table").innerHTML = rows.map((r) => `<tr>
+      <td>${esc(r.coin)}</td>
+      <td>${rupees(r.coingecko_pkr)}</td>
+      <td>${rupees(r.binance_pkr)}</td>
+      <td class="${cls(r.gap_pct)}">${percent(r.gap_pct, 2)}</td>
+      <td class="${cls(r.change_24h_pct)}">${percent(r.change_24h_pct)}</td>
+    </tr>`).join("");
+}
+
+function renderFooter(stats) {
+  const b = stats.batches;
+  const last = stats.last_batch;
+  document.getElementById("footer").textContent =
+    `${stats.price_rows.toLocaleString()} price rows stored · batches: ${b.done || 0} done, ` +
+    `${b.pending || 0} pending, ${b.processing || 0} processing, ${b.failed || 0} failed` +
+    (last ? ` · last batch ${last.batch_id} (${last.rows_written} rows) at ${clock(last.finished_at)}` : "");
+}
+
+function setStatus(live) {
+  document.getElementById("status").classList.toggle("off", !live);
+  document.getElementById("status-text").textContent = live
+    ? `Live via WebSocket · ${clock(new Date())} · ${pushes} updates pushed`
+    : "Reconnecting…";
+}
+
+// One open WebSocket: the server pushes a message after every processed batch.
+function connect() {
+  const socket = new WebSocket(WS_URL);
+  socket.onopen = () => setStatus(true);
+  socket.onmessage = (message) => {
+    const data = JSON.parse(message.data);
+    if (data.event) pushes += 1;
+    const d = data.dashboard;
+    renderCards(d.cards);
+    renderChart(d.history);
+    renderPortfolio(d.portfolio);
+    renderAlerts(d.alerts);
+    renderTable(d.table);
+    renderFooter(d.stats);
+    setStatus(true);
+  };
+  socket.onclose = () => { setStatus(false); setTimeout(connect, 3000); };
+}
+connect();
+</script>
+</body>
+</html>
