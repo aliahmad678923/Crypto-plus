@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 log = logging.getLogger(__name__)
 
-# Full names that people type in the CSV, mapped to the ticker symbol
+#  Full names that people type in the CSV, mapped to the ticker symbol
 COIN_NAMES = {
     "BITCOIN": "BTC", "ETHEREUM": "ETH", "TETHER": "USDT", "SOLANA": "SOL",
     "RIPPLE": "XRP", "DOGECOIN": "DOGE", "CARDANO": "ADA", "BINANCECOIN": "BNB",
