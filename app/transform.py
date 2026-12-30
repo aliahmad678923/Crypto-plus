@@ -38,7 +38,7 @@ class PriceRecord(BaseModel):
     change_pct: float | None = None
     gap_pct: float | None = None
 
-
+# python
 class TradeRecord(BaseModel):
     """One portfolio trade from a CSV file in the inbox."""
     coin: str = Field(min_length=1)
